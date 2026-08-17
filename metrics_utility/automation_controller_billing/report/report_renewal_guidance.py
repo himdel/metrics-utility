@@ -1,4 +1,40 @@
-"""Report builder for the Renewal Guidance XLSX report."""
+"""Report builder for the Renewal Guidance XLSX report.
+
+AAP-88193 report-layer fixes
+----------------------------
+Two classification/counting fixes live in this module and apply *universally* -
+for every deduplicator, regardless of which one is selected:
+
+* Defect 1 - per-incarnation ephemeral classification. A recycled fleet (one
+  canonical host recycled many times) reports a long *total* automation span but
+  each life is short, so it must be billed as ephemeral rather than as a single
+  long-lived standard host.
+* Defect 4 - ``with_deleted`` consistency. The "Ephemeral automated hosts total"
+  headline and the "Managed nodes ephemeral" sheet now include soft-deleted
+  records, matching the high-water concurrent-usage calculation (which already
+  did).
+
+These are report-layer concerns, independent of *how* rows were grouped, so they
+are not gated on the deduplicator. Each is routed through a single instance
+attribute (``ephemeral_per_incarnation`` / ``ephemeral_history_with_deleted``)
+so gating later - by config or by deduplicator - is a one-line change; see
+``__init__``.
+
+Behaviour by deduplicator
+-------------------------
+The dedup layer (``dedup/renewal_guidance.py``) decides *grouping*; this report
+layer decides *classification/counting*. What differs per deduplicator is only
+the grouping:
+
+* ``renewal`` (default) - iterative merge, also merges on bare
+  ``ansible_machine_id``; grouping unchanged vs devel (can false-merge distinct
+  hosts sharing an EE machine_id: AAP-88193 defects 2 & 3).
+* ``renewal-mapping`` (opt-in) - union-find on trusted identity only (normalized
+  hostname + product serial), never bare machine_id; avoids the false merges.
+* ``renewal-hostname`` / ``renewal-experimental`` - unchanged legacy variants.
+
+The two report-layer fixes above apply on top of *all* of these.
+"""
 
 ######################################
 # Code for building the spreadsheet
@@ -30,6 +66,14 @@ class ReportRenewalGuidance(Base):
 
         self.ephemeral_days = extra_params['ephemeral_days']
         self.report_period = extra_params['report_period']
+
+        # AAP-88193 report-layer fixes - see module docstring. These apply for
+        # every deduplicator. They are the single seam for gating: set either to
+        # False here (or derive it from extra_params, e.g. the selected
+        # 'deduplicator'), to restore the pre-fix behaviour without touching the
+        # query logic below.
+        self.ephemeral_per_incarnation = True
+        self.ephemeral_history_with_deleted = True
 
         self.config = {
             'h1_heading': {
@@ -94,7 +138,11 @@ class ReportRenewalGuidance(Base):
                 sheet_index += 1
 
                 ws = self.add_sheet('Managed nodes ephemeral', sheet_index, self.config['data_column_widths'])
-                self._build_data_section_host_metrics(1, ws, self.df_managed_nodes_query(host_metric_dataframe, ephemeral=True))
+                # Historical ephemeral view: include already soft-deleted records so this
+                # list matches the ephemeral total headline and the high-water calculation.
+                self._build_data_section_host_metrics(
+                    1, ws, self.df_managed_nodes_query(host_metric_dataframe, ephemeral=True, with_deleted=self.ephemeral_history_with_deleted)
+                )
                 sheet_index += 1
 
                 ws = self.add_sheet('Managed nodes ephemeral usage', sheet_index, self.config['uniform_column_widths'])
@@ -115,6 +163,27 @@ class ReportRenewalGuidance(Base):
         if not with_deleted:
             dataframe = dataframe[~dataframe['deleted']]
 
+        mask = self._ephemeral_mask(dataframe)
+        if ephemeral is True:
+            return dataframe[mask]
+        if ephemeral is False:
+            return dataframe[~mask]
+
+    def _ephemeral_mask(self, dataframe):
+        """Boolean mask marking rows classified as ephemeral hosts.
+
+        A host is ephemeral when it lived a short life and first appeared before
+        the ephemeral threshold. When per-incarnation classification is enabled
+        (the default, ``ephemeral_per_incarnation``), the automated span is also
+        divided by the number of incarnations - a host recycled N times reports a
+        long *total* span but each life is short - so a recycled fleet is not
+        billed as one long-lived standard host (AAP-88193, defect 1).
+
+        Deliberately frame-agnostic: it only reads columns present on both the
+        raw and deduped frames (``days_automated``, ``first_automation``,
+        ``deleted``, ``deleted_counter``), so the query methods keep working
+        whether or not deduplication has run.
+        """
         # Ephemeral threshold, host's first automation must be older than ephemeral threshold
         # to be considered as ephemeral
         ephemeral_threshold = (
@@ -123,11 +192,17 @@ class ReportRenewalGuidance(Base):
             .tz_localize(None)
         )
 
-        # Filter ephemeral based on number of automated days
-        if ephemeral is True:
-            return dataframe[(dataframe['days_automated'] <= self.ephemeral_days) & (dataframe['first_automation'] <= ephemeral_threshold)]
-        if ephemeral is False:
-            return dataframe[(dataframe['days_automated'] > self.ephemeral_days) | (dataframe['first_automation'] > ephemeral_threshold)]
+        short_lived = dataframe['days_automated'] <= self.ephemeral_days
+        if self.ephemeral_per_incarnation:
+            # Number of lives this host had: one per soft-delete, plus one for the
+            # currently-live incarnation. Clamped to at least 1 to avoid div-by-zero.
+            incarnations = dataframe['deleted_counter'].fillna(0).astype('int64') + (~dataframe['deleted']).astype('int64')
+            incarnations = incarnations.clip(lower=1)
+            per_incarnation_days = dataframe['days_automated'] / incarnations
+            short_lived = short_lived | (per_incarnation_days <= self.ephemeral_days)
+
+        old_enough = dataframe['first_automation'] <= ephemeral_threshold
+        return short_lived & old_enough
 
     def df_deleted_managed_nodes_query(self, dataframe):
         return dataframe[dataframe['deleted']]
@@ -208,10 +283,13 @@ class ReportRenewalGuidance(Base):
             }
             ccsp_report.append(ccsp_report_item)
 
-            # Automated hosts ephemeral total
+            # Automated hosts ephemeral total (include soft-deleted records so this
+            # headline is consistent with the high-water concurrent-usage number).
             ccsp_report_item = {
                 'description': 'Ephemeral automated hosts total',
-                'quantity_consumed': self.df_managed_nodes_query(dataframe, ephemeral=True)['hostname'].nunique(),
+                'quantity_consumed': self.df_managed_nodes_query(dataframe, ephemeral=True, with_deleted=self.ephemeral_history_with_deleted)[
+                    'hostname'
+                ].nunique(),
             }
             ccsp_report.append(ccsp_report_item)
 

@@ -5,6 +5,7 @@ from metrics_utility.automation_controller_billing.dedup.renewal_guidance import
     DedupRenewal,
     DedupRenewalExperimental,
     DedupRenewalHostname,
+    DedupRenewalMapping,
 )
 from metrics_utility.exceptions import NotSupportedFactory
 
@@ -63,6 +64,9 @@ class Factory:  # DedupFactory
             return DedupCCSP(**kwargs)
         if deduplicator == 'renewal':
             return DedupRenewal(**kwargs)
+        if deduplicator == 'renewal-mapping':
+            self._validate_report_type(report_type, {'RENEWAL_GUIDANCE'}, 'renewal-mapping only supports RENEWAL_GUIDANCE, got: {report_type}')
+            return DedupRenewalMapping(**kwargs)
         if deduplicator == 'ccsp-experimental':
             self._validate_report_type(report_type, {'CCSP', 'CCSPv2'}, 'Unknown report type: {report_type}')
             return DedupCCSP(**kwargs, experimental=True)

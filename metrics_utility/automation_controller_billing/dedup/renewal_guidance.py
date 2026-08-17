@@ -3,6 +3,43 @@
 import pandas as pd
 
 
+class _UnionFind:
+    """Minimal union-find (disjoint set) over a fixed set of hashable ids.
+
+    Used to group HostMetric rows that share a trusted identity signal into
+    connected components, replacing the old iterative concat-and-drop_duplicates
+    relationship discovery with an explicit, order-independent grouping.
+    """
+
+    def __init__(self, ids):
+        self._parent = {i: i for i in ids}
+
+    def find(self, x):
+        root = x
+        while self._parent[root] != root:
+            root = self._parent[root]
+        # Path compression.
+        while self._parent[x] != root:
+            self._parent[x], x = root, self._parent[x]
+        return root
+
+    def union(self, a, b):
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self._parent[rb] = ra
+
+    def union_many(self, ids):
+        ids = list(ids)
+        for other in ids[1:]:
+            self.union(ids[0], other)
+
+    def groups(self):
+        out = {}
+        for i in self._parent:
+            out.setdefault(self.find(i), []).append(i)
+        return out
+
+
 class BaseDedupRenewal:
     """Base class for renewal guidance deduplication containing common functionality."""
 
@@ -56,8 +93,67 @@ class BaseDedupRenewal:
         raise NotImplementedError('Subclasses must implement the run method')
 
 
+class DedupRenewalMapping(BaseDedupRenewal):
+    """Mapping-model deduplication for renewal guidance (opt-in).
+
+    Selected via ``deduplicator='renewal-mapping'``. Groups HostMetric rows
+    into connected components using only *trusted* identity signals — the
+    normalized hostname (``ansible_host_variable || hostname``) and the hardware
+    product serial — then emits one deduped record per group.
+
+    Bare ``ansible_machine_id`` is deliberately NOT a merge key. A shared
+    execution environment or ``connection: local`` makes many genuinely
+    distinct hosts report the same machine id, so merging on it collapses
+    unrelated ephemeral hosts into one canonical row and bills a recycled fleet
+    as a single standard host (AAP-88193, defects 2 & 3).
+
+    Unlike the default :class:`DedupRenewal`, grouping here is an explicit,
+    order-independent union-find pass rather than iterative
+    concat/drop_duplicates relationship discovery.
+    """
+
+    def run(self):
+        df = self.dataframe
+        if df is None or df.empty:
+            return {'host_metric': pd.DataFrame()}
+
+        if 'ansible_host_variable' not in df.columns:
+            df['ansible_host_variable'] = None
+
+        self._cleanup_null_values()
+
+        normalized_hostname = df['ansible_host_variable'].fillna(df['hostname'])
+
+        uf = _UnionFind(df.index)
+        self._union_by_key(uf, normalized_hostname)
+        self._union_by_key(uf, df['ansible_product_serial'])
+
+        deduped_list = []
+        for members in uf.groups().values():
+            dupes = df.loc[members]
+            latest_hostname = self._get_latest_hostname(dupes)
+            deduped_list.append(self._build_deduped_record(dupes, latest_hostname))
+
+        return {'host_metric': pd.DataFrame(deduped_list)}
+
+    @staticmethod
+    def _union_by_key(uf, key_series):
+        """Union all rows that share the same non-null value of ``key_series``."""
+        valid = key_series.dropna()
+        for members in valid.groupby(valid).groups.values():
+            uf.union_many(members)
+
+
 class DedupRenewal(BaseDedupRenewal):
-    """Original deduplication logic with iterative relationship discovery."""
+    """Default renewal deduplication: iterative relationship discovery.
+
+    This is the historical default (``deduplicator=None`` / ``'renewal'``) and
+    its grouping is kept unchanged, so which rows collapse together is identical
+    to devel. (The report-layer ephemeral fixes still apply on top - see
+    ``report_renewal_guidance``.) It merges on bare ``ansible_machine_id``, which
+    is the source of the AAP-88193 false-merge defects; the opt-in
+    :class:`DedupRenewalMapping` (``deduplicator='renewal-mapping'``) avoids them.
+    """
 
     def run(self):
         # Check if dataframe is empty or missing required columns

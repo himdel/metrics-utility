@@ -8,6 +8,7 @@ from metrics_utility.automation_controller_billing.dedup.renewal_guidance import
     DedupRenewal,
     DedupRenewalExperimental,
     DedupRenewalHostname,
+    DedupRenewalMapping,
 )
 
 
@@ -594,3 +595,133 @@ class TestDedupRenewal:
         for _, row in result_df.iterrows():
             assert row['hostmetric_record_count'] >= 1
             assert row['automated_counter'] >= 10
+
+
+class TestDedupRenewalMapping:
+    """Behavioural tests for the opt-in mapping-model :class:`DedupRenewalMapping`.
+
+    These lock in the AAP-88193 defect fixes: the mapping deduplicator must
+    group on trusted identity (hostname / product serial) but never on a bare
+    ``ansible_machine_id``, which is shared across distinct hosts by shared
+    execution environments and ``connection: local``. The default
+    :class:`DedupRenewal` is the merging contrast.
+    """
+
+    @pytest.fixture
+    def mock_dataframes(self):
+        return {'host_metric': Mock()}
+
+    @pytest.fixture
+    def base_extra_params(self):
+        return {'report_renewal_guidance_dedup_iterations': '3'}
+
+    @staticmethod
+    def _frame(rows):
+        """Build a HostMetric-shaped frame from a list of partial row dicts."""
+        defaults = {
+            'ansible_host_variable': None,
+            'ansible_product_serial': None,
+            'ansible_machine_id': None,
+            'deleted': False,
+            'first_automation': datetime(2023, 1, 1),
+            'last_automation': datetime(2023, 2, 1),
+            'automated_counter': 10,
+            'deleted_counter': 0,
+            'last_deleted': datetime(2023, 3, 1),
+        }
+        merged = []
+        for i, row in enumerate(rows):
+            record = {'index': i, **defaults, **row}
+            merged.append(record)
+        return pd.DataFrame(merged)
+
+    def _run(self, cls, mock_dataframes, extra_params, frame):
+        mock_dataframes['host_metric'].build_dataframe.return_value = frame
+        return cls(mock_dataframes, extra_params).run()['host_metric']
+
+    def test_does_not_merge_on_bare_machine_id(self, mock_dataframes, base_extra_params):
+        """Distinct hosts sharing only a bare machine id must stay separate (defect 2)."""
+        frame = self._frame(
+            [
+                {'hostname': 'web-a', 'ansible_machine_id': 'shared-ee-id'},
+                {'hostname': 'db-b', 'ansible_machine_id': 'shared-ee-id'},
+            ]
+        )
+
+        result = self._run(DedupRenewalMapping, mock_dataframes, base_extra_params, frame)
+
+        assert len(result) == 2, 'bare machine_id must not merge distinct hosts'
+
+    def test_default_does_merge_on_bare_machine_id(self, mock_dataframes, base_extra_params):
+        """Contrast: the default (iterative) deduplicator still collapses on bare machine id."""
+        frame = self._frame(
+            [
+                {'hostname': 'web-a', 'ansible_machine_id': 'shared-ee-id'},
+                {'hostname': 'db-b', 'ansible_machine_id': 'shared-ee-id'},
+            ]
+        )
+
+        result = self._run(DedupRenewal, mock_dataframes, base_extra_params, frame)
+
+        assert len(result) == 1, 'default path merges on bare machine_id (the historical behaviour)'
+
+    def test_merges_on_shared_product_serial(self, mock_dataframes, base_extra_params):
+        """A shared hardware serial is trusted and merges renamed hosts."""
+        frame = self._frame(
+            [
+                {'hostname': 'old-name', 'ansible_product_serial': 'SN-123'},
+                {'hostname': 'new-name', 'ansible_product_serial': 'SN-123'},
+            ]
+        )
+
+        result = self._run(DedupRenewalMapping, mock_dataframes, base_extra_params, frame)
+
+        assert len(result) == 1
+
+    def test_merges_on_normalized_hostname(self, mock_dataframes, base_extra_params):
+        """ansible_host_variable || hostname drives grouping."""
+        frame = self._frame(
+            [
+                {'hostname': 'h1', 'ansible_host_variable': '10.0.0.9'},
+                {'hostname': 'h2', 'ansible_host_variable': '10.0.0.9'},
+                {'hostname': 'h3', 'ansible_host_variable': None},
+            ]
+        )
+
+        result = self._run(DedupRenewalMapping, mock_dataframes, base_extra_params, frame)
+
+        assert len(result) == 2
+
+    def test_serialed_hosts_sharing_only_machine_id_stay_apart(self, mock_dataframes, base_extra_params):
+        """Serial-bearing hosts with different serials but a shared machine_id are not merged."""
+        frame = self._frame(
+            [
+                {'hostname': 'a', 'ansible_product_serial': 'SN-1', 'ansible_machine_id': 'm-shared'},
+                {'hostname': 'b', 'ansible_product_serial': 'SN-2', 'ansible_machine_id': 'm-shared'},
+            ]
+        )
+
+        result = self._run(DedupRenewalMapping, mock_dataframes, base_extra_params, frame)
+
+        assert len(result) == 2, 'machine_id is never a merge key'
+
+    def test_group_deleted_only_when_all_incarnations_deleted(self, mock_dataframes, base_extra_params):
+        """A group stays live if any incarnation is live (defect 3 semantics)."""
+        frame = self._frame(
+            [
+                {'hostname': 'renamed', 'ansible_product_serial': 'SN-9', 'deleted': True},
+                {'hostname': 'current', 'ansible_product_serial': 'SN-9', 'deleted': False},
+            ]
+        )
+
+        result = self._run(DedupRenewalMapping, mock_dataframes, base_extra_params, frame)
+
+        assert len(result) == 1
+        assert bool(result.iloc[0]['deleted']) is False
+
+    def test_empty_dataframe(self, mock_dataframes, base_extra_params):
+        """Empty input yields an empty frame, not an error."""
+        result = self._run(DedupRenewalMapping, mock_dataframes, base_extra_params, pd.DataFrame())
+
+        assert isinstance(result, pd.DataFrame)
+        assert len(result) == 0

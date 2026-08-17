@@ -8,6 +8,7 @@ from metrics_utility.automation_controller_billing.dedup.renewal_guidance import
     DedupRenewal,
     DedupRenewalExperimental,
     DedupRenewalHostname,
+    DedupRenewalMapping,
 )
 from metrics_utility.exceptions import NotSupportedFactory
 
@@ -211,6 +212,26 @@ class TestDedupFactory:
 
         assert isinstance(result, DedupRenewalHostname)
         assert result.extra_params == base_extra_params
+
+    def test_create_renewal_mapping_deduplicator(self, mock_dataframes, base_extra_params):
+        """Test creating DedupRenewalMapping with renewal-mapping deduplicator."""
+        base_extra_params['report_type'] = 'RENEWAL_GUIDANCE'
+        base_extra_params['deduplicator'] = 'renewal-mapping'
+        factory = Factory(mock_dataframes, base_extra_params)
+
+        result = factory.create()
+
+        assert isinstance(result, DedupRenewalMapping)
+        assert result.extra_params == base_extra_params
+
+    def test_create_renewal_mapping_with_invalid_report_type(self, mock_dataframes, base_extra_params):
+        """Test that renewal-mapping with invalid report type raises exception."""
+        base_extra_params['report_type'] = 'CCSP'
+        base_extra_params['deduplicator'] = 'renewal-mapping'
+        factory = Factory(mock_dataframes, base_extra_params)
+
+        with pytest.raises(NotSupportedFactory, match='renewal-mapping only supports RENEWAL_GUIDANCE'):
+            factory.create()
 
     def test_create_renewal_experimental_deduplicator(self, mock_dataframes, base_extra_params):
         """Test creating DedupRenewalExperimental with renewal-experimental deduplicator."""
