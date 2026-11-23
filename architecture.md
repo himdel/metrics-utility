@@ -332,12 +332,6 @@
 - **What happened**: The `_pg_advisory_lock` context manager was duplicated in both `Collector` (base) and `BillingCollector` (subclass), each with slightly different implementations. The base version used `hashlib.sha512` for key hashing and managed its own `db_connection()` call, while the billing collector delegated to `awx.main.utils.pglock.advisory_lock` (with a `try/except ImportError` fallback to `ansible_base.lib.utils.db`). Both were replaced by a single `lock()` function in `metrics_utility/library/lock.py` that uses PostgreSQL's `hashtext()` for key hashing (letting the database do the hashing instead of Python) and takes an explicit `db=` parameter. The AWX/ansible_base imports for advisory_lock were removed entirely. Unit tests were added covering lock acquisition, non-reentrant behavior, and key validation.
 - **Insight**: Moving the advisory lock into the library module with an explicit `db=` parameter eliminates the AWX Python package dependency for locking and makes the lock function usable by both the CLI and the external metrics service. **Supersedes** the `try/except ImportError` AWX-vs-ansible_base approach from #51 and #94.
 
-### Library published to PyPI with weekly date-based versioning
-- **Repo**: ansible/metrics-utility
-- **Commits**: 56b5e35 (#271)
-- **What happened**: A `pypi-release.yml` GitHub Actions workflow was added that publishes the metrics-utility library to PyPI on a weekly schedule (Sundays at 2 AM UTC) or via manual trigger. The version scheme is date-based: the base version from `setup.cfg` (e.g., `0.7.0dev`) is transformed to `0.7.YYYYMMDD` (e.g., `0.7.20251111`). The workflow temporarily modifies `setup.cfg` before building, uses `uv build`, and publishes with PyPI trusted publisher (no API token in secrets). Package inclusion was refined in both `pyproject.toml` and `setup.cfg` to exclude non-library directories (`tools/`, `workers/`, `mock_awx/`, `docs/`, etc.) and include package data (`*.json`, `*.sql`, `*.txt`). `requires-python` was raised to `>=3.12`.
-- **Insight**: Date-based versioning (`0.7.YYYYMMDD`) for a library published from a `devel` branch enables frequent releases without manual version bumping -- consumers always get the latest code, and the date suffix ensures monotonically increasing versions.
-
 ### Cross-service data collection via Django multi-database connections
 - **Repo**: ansible/metrics-service
 - **Commits**: 0854775 (#40)
@@ -705,6 +699,13 @@
 - **Insight**: Assignment reconciliation can only apply assignments whose role exists locally, so if a service consumes Gateway RBAC it must sync role definitions as well as actors and objects. Otherwise org-scoped roles are skipped without any error.
 
 ## Superseded / Semi-Obsolete
+
+### Library published to PyPI with weekly date-based versioning
+- **Repo**: ansible/metrics-utility
+- **Commits**: 56b5e35 (#271)
+- **What happened**: A `pypi-release.yml` GitHub Actions workflow was added that publishes the metrics-utility library to PyPI on a weekly schedule (Sundays at 2 AM UTC) or via manual trigger. The version scheme is date-based: the base version from `setup.cfg` (e.g., `0.7.0dev`) is transformed to `0.7.YYYYMMDD` (e.g., `0.7.20251111`). The workflow temporarily modifies `setup.cfg` before building, uses `uv build`, and publishes with PyPI trusted publisher (no API token in secrets). Package inclusion was refined in both `pyproject.toml` and `setup.cfg` to exclude non-library directories (`tools/`, `workers/`, `mock_awx/`, `docs/`, etc.) and include package data (`*.json`, `*.sql`, `*.txt`). `requires-python` was raised to `>=3.12`.
+- **Insight**: Date-based versioning (`0.7.YYYYMMDD`) for a library published from a `devel` branch enables frequent releases without manual version bumping -- consumers always get the latest code, and the date suffix ensures monotonically increasing versions.
+- **Superseded**: `pypi-release.yml` was replaced by the tag-driven `pypi-publish.yaml` (#648-#651), which uses OIDC trusted publishing and takes the date from the release tag. The `MAJOR.MINOR.YYYYMMDD` scheme is unchanged. The original workflow also used `PYPI_API_TOKEN` rather than trusted publishing, so the "no API token" claim above was wrong. See ci_cd.md "PyPI publishing moved to tag-driven OIDC trusted publishing; token-based weekly job removed".
 
 ### Anonymized rollups: full pipeline from gather to anonymized JSON output
 - **Repo**: ansible/metrics-utility

@@ -118,6 +118,7 @@
 - **Commits**: 56b5e35 (#271)
 - **What happened**: A `pypi-release.yml` workflow was added for weekly PyPI releases using PyPI trusted publisher (no API tokens). The versioning scheme transforms the `setup.cfg` base version (e.g., `0.7.0dev`) to `0.7.YYYYMMDD` for each release. Package scoping was tightened in both `pyproject.toml` (`[tool.setuptools] packages`) and `setup.cfg` (`[options.packages.find]`) to include only `metrics_utility*` and exclude `tools*`, `workers*`, `mock_awx*`, `docs*`, etc. Package data patterns (`*.json`, `*.sql`, `*.txt`) were explicitly listed. The `requires-python` was raised from `>=3.11` to `>=3.12`.
 - **Insight**: When a repo contains both a CLI tool and a library published as a package, explicit package inclusion/exclusion lists are critical -- without them, development-only directories (tools, mock_awx) would ship in the published package, bloating it and potentially leaking test data.
+- **NOTE**: Correction: the original `pypi-release.yml` authenticated with the `PYPI_API_TOKEN` secret (`UV_PUBLISH_TOKEN`), not trusted publishing. Trusted publishing (OIDC) arrived only with `pypi-publish.yaml` in #648, and the token workflow was deleted in #651 (see ci_cd.md "PyPI publishing moved to tag-driven OIDC trusted publishing"). The package scoping described here still applies.
 
 ### Django upgraded from 4.2 to 5.2.7 with strict pin
 - **Repo**: ansible/metrics-service

@@ -455,6 +455,12 @@ Sequences where an approach was tried, revised, and sometimes revised again acro
 - **PRs**: 3 m-u (#392, #602, #640) + 1 m-s (#470)
 - **Lesson**: Sharing a SQL fragment between two paths of one collector (`_JOBS_BASE_SQL`) did not stop drift between two collectors; the durable fix was one collector for both routes.
 
+### PyPI publishing: weekly token job -> OIDC trusted publishing (with a one-day fallback flip-flop)
+- **Files**: ci_cd.md, architecture.md (superseded), dependencies_and_packaging.md
+- **Evolution**: #271 added `pypi-release.yml`, a weekly `uv publish` using the `PYPI_API_TOKEN` secret -> #648 added tag-driven `pypi-publish.yaml` via `pypa/gh-action-pypi-publish` (OIDC trusted publishing; release, schedule and manual dispatch with `tag`/`dry_run`/index inputs; version `MAJOR.MINOR.YYYYMMDD` taken from the tag) -> #649 made `tag` optional (empty builds `devel`), validated requested tags with `git ls-remote`, and dropped the token job -> #650 restored `pypi-release.yml` as manual-only fallback -> #651 deleted it for good since the token is being revoked.
+- **PRs**: 4 new (#648, #649, #650, #651) closing out #271
+- **Lesson**: Keeping a token fallback only makes sense while the token is still valid; once revocation is planned, the fallback is dead code that looks like a working escape hatch.
+
 ## AWX schema arcs (upstream dependency)
 
 ### main_host.last_job / last_job_host_summary FK columns: deprecate across releases, then drop
