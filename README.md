@@ -38,7 +38,7 @@ See [multi_commit_arcs.md](multi_commit_arcs.md) for the full list of multi-comm
 | Repo | Commit | Date | Subject |
 |------|--------|------|---------|
 | metrics-utility | 84b3900 | 2026-11-20 | Reports - preserve explicit spreadsheet cell types (#642) |
-| metrics-service | 4e49de9 | 2026-11-12 | update django-ansible-base in m-service (#542) |
+| metrics-service | 555365e | 2026-11-23 | AAP-101932 XLAB Add POST report query endpoints with select_all/exclude (#547) |
 | awx | edabe5d6eb | 2026-10-23 | Migrate from deprecated _actor_role_filter to actor_role_ids (#16750) |
 
 ## About the "Superseded / Semi-Obsolete" sections
