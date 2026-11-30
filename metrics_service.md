@@ -56,12 +56,6 @@ Patterns, conventions, and gotchas specific to `ansible/metrics-service`.
 - **What happened**: `DashboardReportViewSet.details()` derived total_runs/total_successful_runs/total_failed_runs from `_build_aggregated_queryset()`, which filters out any `JobData` row with `template_metadata_id=NULL` (needed for cost/time annotations that depend on TemplateMetadata fields). Orphan jobs (no template metadata) still appeared in the raw job listing, causing the summary cards and the listing to disagree on totals (AAP-85129). The fix computes card counts directly on `filtered_qs` using `Count("id", filter=Q(status=...))`, keeping the `template_metadata_id` filter only for the cost/time aggregate that actually needs it.
 - **Insight**: When a queryset applies filters needed by some aggregations but not others, split the aggregation into separate queries -- one for counts on the full population, one for cost/time calculations on the filtered subset. Mixing them in a single aggregate causes silent undercounting of the broader metric.
 
-### Workflow child jobs excluded from hourly dashboard sync hook
-- **Repo**: ansible/metrics-service
-- **Commits**: f2822d33 (#388)
-- **What happened**: The `_build_dashboard_sync_hook` filter in `collect_hourly_metrics.py` only excluded `launch_type='sync'` from dashboard job ingestion. Workflow child jobs (`launch_type='workflow'`) have `launched_by_id=NULL`, so they inflated Successful/Failed card counts without appearing in the Top 5 Users chart (which groups by `launched_by_id`). The batch collector in metrics-utility was already fixed (see [metrics_collection.md](metrics_collection.md#dashboard-jobs-collector-excludes-workflow-child-jobs-alongside-sync-jobs), m-u #525), but the hourly incremental sync hook is an independent data path with its own filter. The fix changed `raw_data["launch_type"] != "sync"` to `~raw_data["launch_type"].isin(["sync", "workflow"])`.
-- **Insight**: When two independent data paths write to the same table (batch collector and hourly sync hook), both must apply identical exclusion criteria. A fix in one path does not automatically apply to the other -- each filter must be updated separately.
-
 ### Dashboard label disambiguation by organization instead of dedup
 - **Repo**: ansible/metrics-service
 - **Commits**: d3ce5e63 (#389)
@@ -121,3 +115,10 @@ Patterns, conventions, and gotchas specific to `ansible/metrics-service`.
 - **Commits**: e6f5e08 (#523), f9cc898 (#544), 8664c87 (#539), 14d8f00 (#465), 555365e (#547)
 - **What happened**: Cross-reference entry. `sync_dashboard_on_demand` runs both dashboard writers inline for a window of up to 7 days in 1-day sub-windows, with its own `DASHBOARD_COLLECTION` check and a single telemetry row (task_system.md). Immediate-task tracking is now cleared in a `finally`, so a dispatch failure can't strand a pending task (task_system.md). Rollup processor maps are derived from the collector registries (metrics_collection.md). The dashboard reports gain POST `query` twins and select_all/search/exclude selection parameters (api_design.md), an auditor-friendly permission subclass for read-only POST actions (api_design.md), and NULL-safe exclusion (bugs_and_pitfalls.md). The approval-label authorization caller workflow was added (ci_cd.md).
 - **Insight**: Two of this batch's changes (#539 and #465) removed a hand-maintained invariant: a duplicated list and a marker released only on the callee's success paths.
+
+## Superseded / Semi-Obsolete
+
+### Workflow child jobs excluded from hourly dashboard sync hook  [SUPERSEDED by #543: stored, hidden at read time]
+- **Repo**: ansible/metrics-service
+- **Commits**: f2822d33 (#388)
+- See metrics_collection.md, "Hourly dashboard sync hook also excludes workflow child jobs (companion to m-u #525)" - the canonical entry, including the #543 supersession.

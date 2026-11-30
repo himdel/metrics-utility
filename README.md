@@ -38,7 +38,7 @@ See [multi_commit_arcs.md](multi_commit_arcs.md) for the full list of multi-comm
 | Repo | Commit | Date | Subject |
 |------|--------|------|---------|
 | metrics-utility | fa9ff68 | 2026-11-28 | update AWX schema dump (f323b9a) (#653) |
-| metrics-service | 555365e | 2026-11-23 | AAP-101932 XLAB Add POST report query endpoints with select_all/exclude (#547) |
+| metrics-service | 8fc8add | 2026-11-27 | Simplify endpoint discovery, settings auditing and process monitoring (#559) |
 | awx | fa68c7838d | 2026-11-19 | Add galaxy_update_on_launch project setting (#16737) |
 
 ## About the "Superseded / Semi-Obsolete" sections
