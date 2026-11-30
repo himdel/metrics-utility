@@ -461,6 +461,12 @@
 - **What happened**: `get_cmd()` (builds a `metrics_service` management `Command` with a `StringIO` stdout, a passthrough `MagicMock` style and an `OutputFormatter`) was copied into 5 test files; `_times()` into 2; `_create_task_safely()` into several test classes as a method. All three now live in `tests/test_utils.py`. On the app side, `_org_name_backfill_batch_size()` and `_job_type_backfill_batch_size()` in `apps/dashboard_reports/tasks.py`, identical except for the default, became one `_backfill_batch_size(default_batch_size, kwargs)`; its docstring still says "for the organization-name backfill". `generate_daily_summary_filename()` and `generate_anonymized_payload_filename()` in `tools/tasks/dump_daily_anonymized.py` were inlined.
 - **Insight**: `_create_task_safely` no longer suppresses anything (signals were removed in #57, see Superseded below); it is now just `Task(**kwargs).save()`. Moving it to a shared helper keeps the name alive, so new tests may assume it does more than it does.
 
+### Perf rewrites gated by differential tests against a verbatim copy of the old code
+- **Repo**: ansible/metrics-utility
+- **Commits**: 88866b0 (#660), c122571 (#656), 0e78032 (#657), b2a88b2 (#658), a28e799 (#659)
+- **What happened**: The AAP-1037xx perf PRs share one validation pattern. #660 copies the three original Renewal Guidance deduplicators into `test/dedup/test_renewal_guidance.py` unchanged, as "legacy oracle" implementations. Its 104 parametrized tests run old and new code on the same frames and require the same result. The cases include bounded iterations, multi-hop chains, `NaN`/`'NA'`/empty fields and multi-serial hosts. #656 tests the incremental Segment splitter against a reference splitter the same way. Each PR also reports a paired benchmark: old and new revisions run alternately in separate processes, three pairs, inside a Controller task container. The PR records median wall time, peak RSS, and output or workbook digests, which must be identical across all six runs. The PR bodies note that the synthetic numbers are no guarantee for customer workloads.
+- **Insight**: For a rewrite that must not change output, keep the old implementation as a test oracle and compare outputs on edge cases, alongside the usual assertion tests. Confirm benchmarks with output digests so a speedup cannot hide a change in results.
+
 ## Superseded / Semi-Obsolete
 
 ### _create_task_safely pattern to suppress Django signals in tests

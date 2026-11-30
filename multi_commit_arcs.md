@@ -447,6 +447,7 @@ Sequences where an approach was tried, revised, and sometimes revised again acro
 - **Files**: performance.md, bugs_and_pitfalls.md
 - **Evolution**: support-case OOM on a 30-day CCSPv2 report -> drop the no-op `.loc[:,]` copies in `Base.merge()` (#608) -> `_LazyDataFrameDict` so frames are built on first access and deleted after their sheet (#618) -> categorical dtypes for six low-cardinality columns plus dropping the always-empty `host_names_before_dedup` in standard mode (#619) -> vectorized composite keys and column-selective copies in the report builder (#609). Peak RSS at 1M rows went from 2724 MB to 2078 MB (-24%) by #619, with byte-identical output at each step.
 - **PRs**: 4 (#608, #618, #619, #609)
+- **Follow-up**: AAP-1037xx (#654, #658) continued on CPU time rather than memory: row-wise `apply(axis=1)` replaced by column `zip`, facts parsed once, unrendered node-usage columns skipped. A 31-day synthetic report went from 44.2 s to 30.0 s with identical output. Still stacking, not revising (performance.md).
 - **Lesson**: Each step stacked on the last rather than revising it, and each kept snapshot output identical, which is what made it safe to land piecemeal. Review still caught two regressions (lazy `items()` skipping frames in #618, `astype(str)` keeping NaN in #609): memory refactors of pandas code break on empty and null edges, not on the happy path.
 
 ### Dashboard job definition: two collectors feeding `JobData` -> converge on `unified_jobs_dashboard`
@@ -460,6 +461,12 @@ Sequences where an approach was tried, revised, and sometimes revised again acro
 - **Evolution**: #271 added `pypi-release.yml`, a weekly `uv publish` using the `PYPI_API_TOKEN` secret -> #648 added tag-driven `pypi-publish.yaml` via `pypa/gh-action-pypi-publish` (OIDC trusted publishing; release, schedule and manual dispatch with `tag`/`dry_run`/index inputs; version `MAJOR.MINOR.YYYYMMDD` taken from the tag) -> #649 made `tag` optional (empty builds `devel`), validated requested tags with `git ls-remote`, and dropped the token job -> #650 restored `pypi-release.yml` as manual-only fallback -> #651 deleted it for good since the token is being revoked.
 - **PRs**: 4 new (#648, #649, #650, #651) closing out #271
 - **Lesson**: Keeping a token fallback only makes sense while the token is still valid; once revocation is planned, the fallback is dead code that looks like a working escape hatch.
+
+### Tarball filename filtering: added, never worked, fixed, removed
+- **Files**: performance.md (superseded), bugs_and_pitfalls.md
+- **Evolution**: #227 added `filter_tarball_paths()` to skip tarballs whose `-<collector>.tar.gz` suffix named a collection the report did not need -> it never filtered anything, because `if s.find(...)` is truthy when the substring is absent (`-1`) -> #659 (a28e799) fixed the condition so filtering actually happened -> #665 (de64249), merged shortly after, removed name-based skipping entirely, since mixed archives are named after their last collection and skipping by name could drop data. Only `_SUCCESS` markers and `.sha256` checksums are skipped by name now; per-file filtering inside archives via `enabled_set` remains.
+- **PRs**: 3 (#227, #659, #665)
+- **Lesson**: A filter that has been dead since it landed is a filter whose assumption nobody has tested. Before reviving it, check that the data ever satisfied that assumption - here the filename did not identify the contents, so the dead filter was harmless and the working one was not.
 
 ## AWX schema arcs (upstream dependency)
 

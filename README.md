@@ -37,7 +37,7 @@ See [multi_commit_arcs.md](multi_commit_arcs.md) for the full list of multi-comm
 <!-- Used by /learnings to know where to pick up. One row per repo. -->
 | Repo | Commit | Date | Subject |
 |------|--------|------|---------|
-| metrics-utility | 84b3900 | 2026-11-20 | Reports - preserve explicit spreadsheet cell types (#642) |
+| metrics-utility | fa9ff68 | 2026-11-28 | update AWX schema dump (f323b9a) (#653) |
 | metrics-service | 555365e | 2026-11-23 | AAP-101932 XLAB Add POST report query endpoints with select_all/exclude (#547) |
 | awx | fa68c7838d | 2026-11-19 | Add galaxy_update_on_launch project setting (#16737) |
 
