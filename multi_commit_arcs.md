@@ -428,8 +428,8 @@ Sequences where an approach was tried, revised, and sometimes revised again acro
 
 ### Dependency pins loosened to compatible-release ranges (cross-repo)
 - **Files**: dependencies_and_packaging.md
-- **Evolution**: exact `==` runtime pins (original) -> m-u relaxed the setuptools build-tool pin `==80.9.0` -> `>=80.9.0` after it collided with Django's `setuptools>=83` build-system requirement in hermetic builds (#550) -> m-u loosened all shared runtime deps to compatible-release `~=major.minor` ranges so exact pins stop fighting the parent's combined `uv pip compile` when m-u is vendored under m-s (#552) -> m-s applied the same loosening (django/urllib3/pyjwt `==` -> `~=`) plus a Dependabot semver-major ignore rule (#406).
-- **PRs**: 3 (m-u #550, #552; m-s #406)
+- **Evolution**: exact `==` runtime pins (original) -> m-u relaxed the setuptools build-tool pin `==80.9.0` -> `>=80.9.0` after it collided with Django's `setuptools>=83` build-system requirement in hermetic builds (#550) -> m-u loosened all shared runtime deps to compatible-release `~=major.minor` ranges so exact pins stop fighting the parent's combined `uv pip compile` when m-u is vendored under m-s (#552) -> m-s applied the same loosening (django/urllib3/pyjwt `==` -> `~=`) plus a Dependabot semver-major ignore rule (#406) -> m-s raised the floors for CVEs (pyjwt `~=2.15` #449, urllib3 `~=2.8` #485) -> m-s removed both direct entries, leaving the fixed versions to `uv.lock` and django-ansible-base (m-s #552, 1153464).
+- **PRs**: 6 (m-u #550, #552; m-s #406, #449, #485, #552)
 
 ### Indirect node GA defaults: land, revert, un-revert, revert again (net zero)
 - **Files**: settings_and_configuration.md, metrics_utility.md

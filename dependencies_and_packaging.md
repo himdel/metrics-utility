@@ -88,6 +88,7 @@
 - **Commits**: c6947ce (#14), edb4626 (#25)
 - **What happened**: `croniter` 6.0.0 was added in c6947ce for cron expression parsing in the task scheduler. `psycopg2-binary` was added in edb4626 alongside the existing `psycopg` for PostgreSQL LISTEN/NOTIFY support used by dispatcherd.
 - **Insight**: Having both `psycopg` and `psycopg2-binary` is intentional -- they are different drivers. `psycopg` (v3) is used by Django for ORM operations, while `psycopg2-binary` may be needed by dispatcherd or other components that haven't migrated to psycopg v3.
+- **Update**: The psycopg2 half is obsolete. dispatcherd 2026.1.27 (the locked version) imports only `psycopg` v3, and 1153464 (#552) moved `psycopg2-binary` to the dev group. See "Runtime dependencies reduced to what the service uses" below.
 
 ### Redis removed as a dependency
 - **Repo**: ansible/metrics-service
@@ -287,6 +288,7 @@
 - **Commits**: 9801c81 (#406)
 - **What happened**: metrics-service is the top-level app installed in the automation-metrics-service-container build; its `pyproject.toml` is a `uv pip compile` source, so its exact `==` pins drive the whole production resolution and force downstream overrides/sed-patching. The three remaining exact pins were converted to compatible-release (`~=`) ranges that floor at the current version: `django ==5.2.17 -> ~=5.2.17` (`>=5.2.17,<5.3`; stays on 5.2 LTS, keeps CVE floor), `urllib3 ==2.7.0 -> ~=2.7` (`>=2.7,<3`), `pyjwt ==2.13.0 -> ~=2.13` (`>=2.13,<3`). All other deps were already `>=` ranges. uv.lock was regenerated with resolved versions unchanged so standalone/dev installs stay reproducible. The PR also added a Dependabot `ignore` rule (`update-types: version-update:semver-major` for `*`) to the uv ecosystem so majors are never auto-proposed. This mirrors the metrics-utility change (8b7f34d #552) applied to the vendored submodule.
 - **Insight**: The top-level container app and its vendored submodule both need compatible-release (`~=major.minor`) pins so forward patch/minor upgrades flow through while major bumps stay deliberate; pairing this with a Dependabot semver-major ignore keeps major upgrades (e.g. Django 5.2 -> 6.x) human-driven rather than automatic monthly batches.
+- **Update**: The direct `urllib3` and `pyjwt` entries were removed in 1153464 (#552); `django~=5.2.17` is the only `~=` runtime pin left.
 
 ### sqlparse bumped to >=0.6.0 for three CVEs
 - **Repo**: ansible/metrics-utility
@@ -305,18 +307,6 @@
 - **Commits**: 5b28769 (#574)
 - **What happened**: `segment-analytics-python` was removed from `pyproject.toml` and, with its transitive packages, from `uv.lock` (-35 lines) when `StorageSegment` switched to posting directly to Segment's HTTP `/v1/batch` endpoint. The optional-import guard stayed, but now protects `import requests` and sets the same `SEGMENT_AVAILABLE` flag -- so the "analytics disabled, log and skip" behaviour in environments without the dependency is unchanged, and the log message changed from "segment module not installed" to "requests module not installed".
 - **Insight**: Swapping a vendor SDK for `requests` shrinks the runtime dependency footprint to something already present in most deployments, and the existing `try/except ImportError` + `SEGMENT_AVAILABLE` guard transfers to the new import unchanged -- keep the flag name and the graceful-skip contract, just repoint what it guards.
-
-### PyJWT floor raised to ~=2.15 for a CVE
-- **Repo**: ansible/metrics-service
-- **Commits**: 36323ac (#449)
-- **What happened**: AAP-94862/AAP-94848: `pyjwt~=2.13` -> `~=2.15` in `pyproject.toml` (plus `uv.lock`) to pick up the fix for CVE-2026-102273. No code changes were needed.
-- **Insight**: Security bumps of a direct dependency belong in `pyproject.toml`'s compatible-release floor, not just the lockfile, so downstream rebuilds cannot resolve back to the vulnerable minor.
-
-### urllib3 floor raised to ~=2.8 for two CVEs
-- **Repo**: ansible/metrics-service
-- **Commits**: fa1fa49 (#485)
-- **What happened**: AAP-96443 / AAP-96530 (CVE-2026-97687, CVE-2026-97689). `pyproject.toml` moved `urllib3~=2.7` to `urllib3~=2.8` with the matching `uv.lock` refresh; no code changes. urllib3 is mostly transitive (botocore, requests and others), but is pinned directly so the product build picks up the fixed release.
-- **Insight**: Security-driven transitive bumps are done by tightening the compatible-release floor in metrics-service's own `pyproject.toml`, since that file is the compile source for the whole product container (see "Runtime dependency pins loosened to compatible-release ranges (metrics-service side)" above).
 
 ### Dependabot uv ecosystem for Python dependency updates
 - **Repo**: ansible/metrics-service
@@ -358,6 +348,24 @@
 - **What happened**: AAP-100496/100800/100809, for CVE-2026-119194/119195/119196 in `pyasn1`. `pyasn1` reaches metrics-service only through `django-ansible-base`, so instead of pinning it directly the DAB floor moved from `>=2026.10.26` to `>=2026.11.3`, and the `[tool.uv.sources]` git rev moved from `62a1a42` to `bf4d98d`, the DAB commit that bumps `pyasn1` to 0.6.5. It replaces automation-metrics-service-container#1863; backports to m-service 2.6 and 2.7 are to follow.
 - **Insight**: This is the approach the earlier "pyasn1 pin added and fully reverted in same day" cycle and the sqlparse `==0.6.1` revert (m-u #634) arrived at: fix a transitive CVE where it enters (the upstream package or the lockfile), not with a new direct pin. It only works when upstream has already shipped the fix, so the DAB rev must point at that exact commit.
 
+### Runtime dependencies reduced to what the service uses: pip, packaging, psycopg2-binary, pyjwt and urllib3 dropped
+- **Repo**: ansible/metrics-service
+- **Commits**: 1153464 (#552)
+- **What happened**: Five entries left `[project] dependencies` in `pyproject.toml`, and the lists were sorted roughly alphabetically. No other specifier changed.
+  - `pip>=26.1.2`: removed as unused, and gone from `uv.lock`. It had been declared since #25.
+  - `packaging>=26.2`: moved to `[build-system].requires`, because it was there only for setuptools-scm during source builds. It is still installed at runtime through `gunicorn`.
+  - `psycopg2-binary>=2.9.0`: moved to the `dev` dependency group (lock 2.9.11 -> 2.9.13). The only import was in `test_collect_daily_indirect_nodes.py`, which now uses `psycopg` and `psycopg.errors`.
+  - `urllib3~=2.8` and `pyjwt~=2.15`: removed because the lock already resolves fixed versions (2.8.0 and 2.15.1). Both still arrive through `django-ansible-base` extras, and urllib3 also through `requests` and `botocore`.
+- **Checked in code**: Nothing in `apps/`, `metrics_service/` or `tests/` imports `psycopg2`, `jwt`, `urllib3`, `pip` or `packaging`, so no removed package is still used directly. The commit message keeps `psycopg2-binary` in dev "to prevent problems with dispatcherd", but dispatcherd 2026.1.27's `brokers/pg_notify.py` imports only `psycopg` v3 and its `pg-notify` extra requires `psycopg>=3.2.4`. After this PR no code in the repo uses the dev entry.
+- **Pitfall**: The CVE floors now exist only in `uv.lock`. DAB requires `pyjwt` and `urllib3` with no version, and both Dockerfiles install with `pip install .` / `uv pip install .`, which do not read `uv.lock`. A fresh build normally gets the latest release, but nothing in this repo stops an older one. The product build has to hold the floors in the container repo's own constraints. The PR also says that repo needs its submodule bumped and `requirements.txt` regenerated.
+- **Insight**: Declare a runtime dependency only if the service imports it or needs it at runtime. Build tools go in `[build-system].requires`, and transitive CVE floors go in the lockfile plus the product container's constraints. This brings metrics-service in line with the sqlparse (m-u #634) and pyasn1 (#542) decisions.
+
+### Leftovers of the deleted sync-requirements system
+- **Repo**: ansible/metrics-service
+- **Commits**: 531b608 (#129), noticed while reviewing 1153464 (#552)
+- **What happened**: No generated requirements files exist in the repo, so #552 had nothing to regenerate here. References to them remain: the `Makefile` targets `sync-requirements`, `requirements` and `requirements-check` call the deleted `./sync-requirements.sh` and fail, `.hermeto-pip-input.json` points at the missing `requirements-build.txt`, and the `[tool.uv.sources]` comment in `pyproject.toml` mentions `requirements-pinned.txt`.
+- **Insight**: When deleting a generated-file pipeline, grep for the script and output names. The product `requirements.txt` is now generated in the container repo, not here.
+
 ## Superseded / Semi-Obsolete
 
 ### Targeted --no-binary replaces blanket source-only builds
@@ -379,7 +387,7 @@
 - **Commits**: 204de50 (#103), 72c8a74 (#104)
 - **What happened**: `packaging>=20.0` was added as a runtime dependency to support setuptools-scm during source builds (#103). Then #104 introduced `requirements-build-extra.txt` containing build-time-only deps (pytest-runner, setuptools-scm, wheel) so Cachi2 prefetches them. The `sync-requirements.sh` was updated to compile build requirements from both `requirements-pinned.txt` and `requirements-build-extra.txt`.
 - **Insight**: Hermetic builds can't fetch packages at build time, so all build-time dependencies (not just runtime deps) must be prefetched. Packages like django-crum use pytest-runner in their setup.py, which fails in an offline build without it. The separate `requirements-build-extra.txt` keeps build deps distinct from runtime deps.
-- **Superseded**: `requirements-build-extra.txt` was deleted in 531b608 (#129).
+- **Superseded**: `requirements-build-extra.txt` was deleted in 531b608 (#129). The runtime `packaging` dependency moved to `[build-system].requires` in 1153464 (#552).
 
 ### metrics-utility pinned to a specific git commit rather than a branch
 - **Repo**: ansible/metrics-service
@@ -440,7 +448,7 @@
 ### psycopg[binary] and psycopg2-binary
 - **Repo**: ansible/metrics-service
 - Changed to `psycopg[c]` and `psycopg2` (source builds) in e09243d (#95) for SBOM compliance. Binary wheels can't be traced by Red Hat's software bill of materials tools.
-- **Update**: Reverted back to `psycopg[binary]`/`psycopg2-binary` in 531b608 (#129), which is current -- see "psycopg[c] and psycopg2 for source builds" below.
+- **Update**: Reverted back to `psycopg[binary]`/`psycopg2-binary` in 531b608 (#129) -- see "psycopg[c] and psycopg2 for source builds" below. `psycopg[binary]` is still current; `psycopg2-binary` became dev-only in 1153464 (#552).
 
 ### Dev dependencies duplicated between optional-dependencies and dependency-groups
 - **Repo**: ansible/metrics-service
@@ -484,4 +492,18 @@
 - **Commits**: 56fb4e5 (#336)
 - **What happened**: `pyjwt==2.13.0` was added as an explicit exact-version pin in `pyproject.toml` (previously it was a transitive dependency via DAB). This is a security-motivated bump from 2.10.1 to 2.13.0 under AAP-78015. Unlike most dependencies which use range specifiers (`>=`), this uses an exact pin (`==`) reflecting the security requirement to control the exact JWT library version.
 - **Insight**: Security-sensitive authentication libraries (JWT, crypto) should be pinned to exact versions rather than ranges, even when they arrive transitively, to ensure the specific patched version is always used and prevent accidental downgrades.
-- **Superseded** by 9801c81 (#406), which loosened runtime pins to compatible-release ranges; now `pyjwt~=2.15` (see "PyJWT floor raised to ~=2.15 for a CVE" above).
+- **Superseded** by 9801c81 (#406), which loosened runtime pins to compatible-release ranges; raised to `pyjwt~=2.15` in #449 and removed as a direct dependency in 1153464 (#552).
+
+### PyJWT floor raised to ~=2.15 for a CVE
+- **Repo**: ansible/metrics-service
+- **Commits**: 36323ac (#449)
+- **What happened**: AAP-94862/AAP-94848: `pyjwt~=2.13` -> `~=2.15` in `pyproject.toml` (plus `uv.lock`) to pick up the fix for CVE-2026-102273. No code changes were needed.
+- **Insight**: Security bumps of a direct dependency belong in `pyproject.toml`'s compatible-release floor, not just the lockfile, so downstream rebuilds cannot resolve back to the vulnerable minor.
+- **Superseded**: The direct `pyjwt~=2.15` dependency was removed in 1153464 (#552). The floor now lives in `uv.lock` (2.15.1) and the package arrives transitively through django-ansible-base.
+
+### urllib3 floor raised to ~=2.8 for two CVEs
+- **Repo**: ansible/metrics-service
+- **Commits**: fa1fa49 (#485)
+- **What happened**: AAP-96443 / AAP-96530 (CVE-2026-97687, CVE-2026-97689). `pyproject.toml` moved `urllib3~=2.7` to `urllib3~=2.8` with the matching `uv.lock` refresh; no code changes. urllib3 is mostly transitive (botocore, requests and others), but is pinned directly so the product build picks up the fixed release.
+- **Insight**: Security-driven transitive bumps are done by tightening the compatible-release floor in metrics-service's own `pyproject.toml`, since that file is the compile source for the whole product container (see "Runtime dependency pins loosened to compatible-release ranges (metrics-service side)" in the main section).
+- **Superseded**: The direct `urllib3~=2.8` dependency was removed in 1153464 (#552). The floor now lives in `uv.lock` (2.8.0) and the package arrives transitively through django-ansible-base.
