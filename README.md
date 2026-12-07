@@ -39,7 +39,7 @@ See [multi_commit_arcs.md](multi_commit_arcs.md) for the full list of multi-comm
 |------|--------|------|---------|
 | metrics-utility | 8d1e596 | 2026-12-02 | build(deps): bump the monthly-batch group with 3 updates (#673) |
 | metrics-service | 556fbe6 | 2026-12-02 | disable local persistent database connections (#564) |
-| awx | 6a862c2bcc | 2026-11-24 | AAP-89602 Cross-controller job adoption (#16799) |
+| awx | 9ebaf14fc1 | 2026-12-04 | [AAP-98734] Make the migration chain run on SQL Server (#16839) |
 
 ## About the "Superseded / Semi-Obsolete" sections
 
