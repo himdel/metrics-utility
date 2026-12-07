@@ -37,7 +37,7 @@ See [multi_commit_arcs.md](multi_commit_arcs.md) for the full list of multi-comm
 <!-- Used by /learnings to know where to pick up. One row per repo. -->
 | Repo | Commit | Date | Subject |
 |------|--------|------|---------|
-| metrics-utility | fa9ff68 | 2026-11-28 | update AWX schema dump (f323b9a) (#653) |
+| metrics-utility | 8d1e596 | 2026-12-02 | build(deps): bump the monthly-batch group with 3 updates (#673) |
 | metrics-service | 8fc8add | 2026-11-27 | Simplify endpoint discovery, settings auditing and process monitoring (#559) |
 | awx | 6a862c2bcc | 2026-11-24 | AAP-89602 Cross-controller job adoption (#16799) |
 
