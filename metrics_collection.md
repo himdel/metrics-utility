@@ -415,6 +415,7 @@
 - **Commits**: 068906e (#580)
 - **What happened**: AAP-98018. `StorageSegment._build_properties()` now adds `version` next to `artifact_name`, `data`, `upload_timestamp` and `chunk_info` in every event's `properties`. The value comes from `segment_meta.get('version') or 'v1'`, so callers can override it for future schema revisions, and it stays out of the Segment envelope/transport fields (it is only a property). Tests cover the default and an explicit version. The companion metrics-service change passes `version: "v1"` explicitly for Controller metrics events.
 - **Insight**: Tag analytics payloads with a schema version before the first incompatible change, not after, so downstream consumers can branch on it. Default it in the library so older callers still produce a valid tagged event.
+- **Extended**: metrics-service afd07e0 (#431) passes `"version": "v1"` in `segment_meta` from `_process_single_payload()` in `send_anonymized_to_segment.py`, so Controller events no longer rely on the library default, and documents `properties.version` in `docs/anonymization-and-transmission.md` as the way to identify the payload schema independently of the event name.
 
 ### `unified_jobs_dashboard` gains optional `after_id` / `batch_size` cursor pagination
 - **Repo**: ansible/metrics-utility
@@ -444,13 +445,14 @@
 - **Design choices**: A digest rather than an ID sum, because {4, 6} and {3, 7} have the same count and sum. SHA-256 rather than `md5()`, which is unavailable in PostgreSQL in FIPS mode. `date_trunc('minute', finished, 'UTC')`, so buckets do not depend on the session time zone. Statuses are a parameter because metrics-service owns the dashboard job definition (`DASHBOARD_JOB_STATUSES` in `job_definition.py`).
 - **Limits**: The digest covers job IDs only, so a stored job with a wrong status, name or `elapsed` value is not detected if its `finished` minute is right. Label and host summary checks compare counts, not IDs.
 - **Insight**: To check a copy against its source cheaply, compare a count and a set digest per small bucket, then drill down only into the buckets that differ. Repair through the normal collector so repaired rows have the same shape as synced ones.
-- **NOTE**: As of m-s 556fbe6 (2026-12-02) nothing in metrics-service calls the new functions, and it requires and locks `metrics-utility` 0.8.20261118, which predates them. The first PyPI release with them is 0.8.20261206. The consumer is ansible/metrics-service#567, still open on 2026-12-07.
+- **NOTE**: As of m-s 556fbe6 (2026-12-02) nothing in metrics-service calls the new functions, and it requires and locks `metrics-utility` 0.8.20261118, which predates them. The first PyPI release with them is 0.8.20261206. The consumer is ansible/metrics-service#567, still open on 2026-12-07. It merged as m-s 3550906 (#567) on 2026-12-08 with `metrics-utility>=0.8.20261206`; see task_system.md, "Daily dashboard reconciliation task ...".
 
 ### `unified_jobs_dashboard` emits `organization_ansible_id` from the DAB resource registry
 - **Repo**: ansible/metrics-utility
 - **Commits**: 2649867 (#679), 4aff004 (#675)
 - **What happened**: AAP-103633, companion to metrics-service #576. The shared dashboard collector (used by both the initial and the hourly collection) adds `organization_ansible_id` as the last column, so existing CSV column positions do not change. It comes from `LEFT JOIN django_content_type` (`main.organization`) and `LEFT JOIN dab_resource_registry_resource ON content_type_id = org_ct.id AND object_id = main_organization.id::text`. `_dab_registry_available(db)` probes `to_regclass('dab_resource_registry_resource')` and emits `NULL::text` on pre-DAB AWX. With `db=None` it assumes the table exists, so tests can inspect the full SQL. Jobs are still collected when the registry or the organization mapping is missing. They just get a NULL UUID. #675 ported this to SQL Server: `OBJECT_ID(...)` replaces `to_regclass`, and the join casts with `CAST(main_organization.id AS NVARCHAR(32))`. The PR says the metrics-service dependency bump is deferred.
 - **Insight**: A probe plus a LEFT JOIN, with the new column appended at the end, adds the field without breaking older Controllers or positional CSV consumers.
+- **Consumer**: metrics-service #576 stores it as `JobData.organization_ansible_id` (database_and_migrations.md), and #667/#668 scope dashboard reads by it (architecture.md, api_design.md). The m-s dependency bump to a metrics-utility release that emits it was still pending at that point.
 
 ### Controller collectors gain SQL Server branches (AAP-98737, tech preview)
 - **Repo**: ansible/metrics-utility

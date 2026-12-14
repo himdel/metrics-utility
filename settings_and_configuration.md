@@ -534,6 +534,12 @@
   The test-only `MOCK_PROMETHEUS_URL` was renamed to `METRICS_UTILITY_PROMETHEUS_URL`. The URL default stays HTTPS in-cluster. An explicitly configured URL may be `http` or `https` and must have a hostname. The commit message's "HTTP only from loopback and dotless hostnames" restriction was dropped before merge, to allow the SaaS Prometheus service URL. Token and CA are required only when metering is enabled. `./run-vcpu` gathers against the `make compose` mock-prometheus (`http://localhost:9090`, token `dev`, empty CA) with the job host summary collector disabled. `run-ccsp2-gather` now lists all CLI collectors. Per the PR, `total_workers_vcpu` is explicitly disabled for the analytics API, so ANSTRAT-1587 no longer applies.
 - **Insight**: Env overrides for the in-cluster credential paths, with defaults unchanged, make a cluster-only collector runnable locally and in CI with no change to production behaviour.
 
+### Post hooks are final derived-setting transforms, not a ninth override layer
+- **Repo**: ansible/metrics-service
+- **Commits**: 58a874e (#659)
+- **What happened**: AAP-98737. Alongside the Dynaconf 3.3 post-hook fix (bugs_and_pitfalls.md), the hook contract is now written down in `apps/settings/__init__.py` and `docs/README.md`. Post hooks run after DAB and all eight override layers (ending with `METRICS_SERVICE_*` env vars). They derive or normalize dependent settings from the finished configuration, such as normalized hosts or middleware. They must not add applications: apps are registered in `apps/settings/defaults.py` or through `DEV_INSTALLED_APPS`, so DAB's conditional defaults (`load_dab_settings`, which runs before the hooks) see them. Direct `METRICS_SERVICE_*` values stay authoritative, with one documented exception: `METRICS_SERVICE_MODE=production` or `METRICS_SERVICE_LOG_FORMAT=json` derives the whole `LOGGING` dict and picks the JSON console formatter over a nested formatter value set directly. This contract unblocked the settings-hook follow-up in the SQL Server PR #569.
+- **Insight**: Hooks that run after every override layer must not decide inputs other layers depend on (like `INSTALLED_APPS`). Limit them to derived values, and list each case where a hook overrides a direct setting.
+
 ## Superseded / Semi-Obsolete
 
 ### ALLOWED_HOSTS validator added for production then immediately disabled

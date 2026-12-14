@@ -38,7 +38,7 @@ See [multi_commit_arcs.md](multi_commit_arcs.md) for the full list of multi-comm
 | Repo | Commit | Date | Subject |
 |------|--------|------|---------|
 | metrics-utility | 116208b | 2026-12-11 | Use private staging directories for CSV exports (#682) |
-| metrics-service | 556fbe6 | 2026-12-02 | disable local persistent database connections (#564) |
+| metrics-service | ddca16a | 2026-12-11 | remove synthetic feature flag schema patch (#663) |
 | awx | 9ebaf14fc1 | 2026-12-04 | [AAP-98734] Make the migration chain run on SQL Server (#16839) |
 
 ## About the "Superseded / Semi-Obsolete" sections
