@@ -366,6 +366,18 @@
 - **What happened**: No generated requirements files exist in the repo, so #552 had nothing to regenerate here. References to them remain: the `Makefile` targets `sync-requirements`, `requirements` and `requirements-check` call the deleted `./sync-requirements.sh` and fail, `.hermeto-pip-input.json` points at the missing `requirements-build.txt`, and the `[tool.uv.sources]` comment in `pyproject.toml` mentions `requirements-pinned.txt`.
 - **Insight**: When deleting a generated-file pipeline, grep for the script and output names. The product `requirements.txt` is now generated in the container repo, not here.
 
+### boto3/botocore raised to ~=1.44 and certifi refreshed for the eMudhra CA distrust
+- **Repo**: ansible/metrics-utility
+- **Commits**: 135685c (#639)
+- **What happened**: AAP-100423 / AAP-100417 / AAP-100304. `botocore~=1.44` and `boto3~=1.44` in `pyproject.toml`, `boto3~=1.44` in `setup.cfg`, and `uv lock --upgrade-package "certifi>=2026.10.23"`, for the advisory distrusting eMudhra intermediate CAs. No code changes.
+- **Insight**: CA distrust fixes ship through certifi's bundle (and botocore's), so the lockfile refresh is the fix. The range bump only keeps the minimum in step.
+
+### Runtime ranges aligned between `pyproject.toml` and `setup.cfg`
+- **Repo**: ansible/metrics-utility
+- **Commits**: 8c1410c (#677)
+- **What happened**: `setup.cfg` still had `openpyxl~=3.1.5` while `pyproject.toml` said `~=3.1`, and both had `odfpy~=1.4.1` (which means `<1.5`, with 1.4.1 already the latest). Both are now `~=3.1` / `~=1.4`, with `uv lock` refreshed.
+- **Insight**: metrics-utility declares runtime dependencies in two files, so every range change has to be made in both. A three-part `~=` pin also caps the minor version, which is easy to miss.
+
 ## Superseded / Semi-Obsolete
 
 ### Targeted --no-binary replaces blanket source-only builds

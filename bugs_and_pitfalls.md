@@ -916,6 +916,22 @@
 - **Second pitfall**: Once `unified_jobs_dashboard` runs with bound parameters (only when `job_ids` is given), psycopg parses every `%` in the SQL as a placeholder. A literal `%` added later, e.g. in a `LIKE`, must be written `%%` on that path, while the path without `job_ids` passes no parameters.
 - **Insight**: In a completeness check, an input that silently matches nothing looks the same as "no data", so validate filter arguments strictly and raise.
 
+### SQL Server string equality ignores trailing spaces and case, so PostgreSQL filters change meaning
+- **Repo**: ansible/metrics-utility
+- **Commits**: 4aff004 (#675)
+- **What happened**: Porting the collectors turned up several silent semantic differences:
+  - **Trailing-space padding**: `=` and `IN` pad trailing spaces, so `launch_type = 'sync'` also matches `'sync '`. The fixes are `CONCAT(launch_type, '.') IN ('manual.', 'relaunch.')` in `unified_jobs_dashboard`, and in `counts` a `_sql_server_equal()` helper that compares under `COLLATE Latin1_General_100_BIN2` and also checks `DATALENGTH`.
+  - **Collation**: The default collation is case-insensitive, so `GROUP BY kind` and `COUNT(DISTINCT LOWER(name))` need explicit `BIN2` collation to group the way PostgreSQL does.
+  - **Empty strings**: `NULLIF(kind, '')` matches `' '` too, so `DATALENGTH(kind) = 0` is used instead.
+  - **Regex**: The first Python host-variable fallback copied the helper's `(.+?) *$` pattern, which rescans the trailing space run at every position and is quadratic on long runs. The greedy `(.*)` that replaced it matched an empty first occurrence and returned None, where the helper skips it and lets a later duplicate field win. The final `(.+)` matches the helper, and a parity table pins the behaviour, including the duplicate-field case. The PL/pgSQL function was not changed, because `ensure_functions()` only installs missing definitions and existing databases keep the old one, so the two must stay equivalent.
+- **Insight**: SQL that runs without errors on both engines can still return different rows on SQL Server. Use binary collation plus a length check, or a sentinel suffix, wherever PostgreSQL compares strings exactly.
+
+### CSV export prefixes from `tempfile.mktemp()` replaced by private per-export staging directories
+- **Repo**: ansible/metrics-utility
+- **Commits**: 116208b (#682)
+- **What happened**: `CollectionOutput.sql()` and `sql_mapped()` used `tempfile.mktemp(dir=full_path)` to get a filename prefix for `CsvFileSplitter` (a prefix, so `mkstemp` could not be used). That is the predictable-name race SonarCloud flags as S5445, and Ruff's `S306` had been ignored as "used safely". A new `_export_stage()` context manager calls `tempfile.mkdtemp(prefix='export-', dir=full_path)` and yields `<stage>/export` as the prefix. On success the directory is kept for packaging (the collector's final cleanup removes it). On any `BaseException` it is `rmtree`d, so partial CSVs no longer remain. `_copy_table_files()` and `sql_mapped()` also close the current split file under `suppress(OSError)` before re-raising. `S306` is enabled again in `pyproject.toml`. Archive member names and split behaviour are unchanged.
+- **Insight**: If you need a name prefix and not a file, create a private directory with `mkdtemp` and put the prefix inside it, so the name stays unpredictable and cleanup on failure is a single `rmtree`.
+
 ## Superseded / Semi-Obsolete
 
 ### Leaderboard org tie-break sorted NULL-named orgs first, contradicting the documented order  [SUPERSEDED by #470]

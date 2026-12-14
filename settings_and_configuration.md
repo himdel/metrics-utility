@@ -525,6 +525,15 @@
 - **What happened**: `docs/environment.md` was missing a whole cluster of env vars that had accumulated in code. Added: the nine Candlepin ones (`METRICS_UTILITY_CANDLEPIN_CA`, `_CERT_DIR`, `_ENABLED`, `_LIFECYCLE_ENABLED`, `_ORG`, `_REGISTRATION_ENABLED`, `_RENEWAL_DAYS`, `_STORAGE`, `_URL`), the standalone/mock-AWX Controller DB settings (`METRICS_UTILITY_DB_NAME`/`_PASSWORD`/`_PORT`/`_USER`, previously only `_DB_HOST` was documented), and `METRICS_UTILITY_RH_USERNAME`/`_RH_PASSWORD`. Two descriptions were corrected rather than added: `METRICS_UTILITY_PROXY_URL` is an HTTP/HTTPS proxy for both CRC uploads *and* Candlepin calls (it was documented as "upload proxy"), and the S3 section now states that `METRICS_UTILITY_BUCKET_ACCESS_KEY`/`_SECRET_KEY` are optional when the runtime resolves credentials through the default boto3 chain (IRSA, EC2 instance profile) -- but if one is set, both must be.
 - **Insight**: An env-var list drifts silently because nothing fails when a variable is undocumented; the entries worth the most are the ones that correct a wrong description (a proxy shared with a second subsystem) or record an implicit behaviour (credentials that may legitimately be absent because boto3 resolves them elsewhere).
 
+### Prometheus token and CA overrides let `total_workers_vcpu` gather outside the cluster
+- **Repo**: ansible/metrics-utility
+- **Commits**: 928ff86 (#542)
+- **What happened**: Replaces #316. The vCPU collector read its bearer token and CA from hard-coded in-cluster service-account files, so it could only run in a pod. There are now two new overrides:
+  - **`METRICS_UTILITY_PROMETHEUS_TOKEN`**: Used instead of `/var/run/secrets/.../token`. Blank or whitespace-only raises an error.
+  - **`METRICS_UTILITY_PROMETHEUS_CA_CERT_PATH`**: Used instead of `service-ca.crt`. An empty string means the default trust store.
+  The test-only `MOCK_PROMETHEUS_URL` was renamed to `METRICS_UTILITY_PROMETHEUS_URL`. The URL default stays HTTPS in-cluster. An explicitly configured URL may be `http` or `https` and must have a hostname. The commit message's "HTTP only from loopback and dotless hostnames" restriction was dropped before merge, to allow the SaaS Prometheus service URL. Token and CA are required only when metering is enabled. `./run-vcpu` gathers against the `make compose` mock-prometheus (`http://localhost:9090`, token `dev`, empty CA) with the job host summary collector disabled. `run-ccsp2-gather` now lists all CLI collectors. Per the PR, `total_workers_vcpu` is explicitly disabled for the analytics API, so ANSTRAT-1587 no longer applies.
+- **Insight**: Env overrides for the in-cluster credential paths, with defaults unchanged, make a cluster-only collector runnable locally and in CI with no change to production behaviour.
+
 ## Superseded / Semi-Obsolete
 
 ### ALLOWED_HOSTS validator added for production then immediately disabled

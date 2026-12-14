@@ -37,7 +37,7 @@ See [multi_commit_arcs.md](multi_commit_arcs.md) for the full list of multi-comm
 <!-- Used by /learnings to know where to pick up. One row per repo. -->
 | Repo | Commit | Date | Subject |
 |------|--------|------|---------|
-| metrics-utility | 8d1e596 | 2026-12-02 | build(deps): bump the monthly-batch group with 3 updates (#673) |
+| metrics-utility | 116208b | 2026-12-11 | Use private staging directories for CSV exports (#682) |
 | metrics-service | 556fbe6 | 2026-12-02 | disable local persistent database connections (#564) |
 | awx | 9ebaf14fc1 | 2026-12-04 | [AAP-98734] Make the migration chain run on SQL Server (#16839) |
 

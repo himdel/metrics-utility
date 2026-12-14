@@ -385,12 +385,6 @@
 - **What happened**: The repo's short `SECURITY.md` was replaced with the canonical 44-line version from `ansible-community/project-template`, so vulnerability-reporting instructions read the same across every Ansible repo. Motivated by EU CRA compliance work (per the linked forum thread), and rolled out org-wide rather than authored per repo.
 - **Insight**: Security-reporting policy is org-level metadata, not project documentation -- take the canonical file verbatim so a reporter sees identical instructions whichever repo they land on, and so a future policy change is one template update rather than N.
 
-### CI surfaces psql import errors as GitHub annotations without failing the job
-- **Repo**: ansible/metrics-utility
-- **Commits**: 1ae5840 (#577)
-- **What happened**: Both "Import SQL dump" steps in `pytest.yml` pipe `cat tools/docker/{roles,latest,...}.sql | sudo su - postgres -c psql`, which never set `ON_ERROR_STOP`, so errors (like the duplicate `CREATE FUNCTION ... already exists` from `functions.sql` after the AWX-dumped helpers landed in `latest.sql`) scrolled past invisibly. psql's stderr is now routed through a process substitution, `2> >(while IFS= read -r line; do if [[ "$line" == ERROR:* ]]; then echo "::error title=PostgreSQL import::$line"; else echo "$line" >&2; fi; done)`, turning each `ERROR:` line into a workflow annotation while everything else passes through. Explicitly "without making them fatal". The first CI run of the PR showed the duplicate-function errors; the second commit deleted `functions.sql` to fix them (see database_and_migrations.md).
-- **Insight**: For a fixture import that has historically tolerated errors, annotate rather than fail first -- `::error` workflow commands make the errors visible on the PR summary without turning a long-silent problem into a red build before you have fixed it.
-
 ### PR target check narrowed to `stable-2.*`, matching metrics-service
 - **Repo**: ansible/metrics-utility
 - **Commits**: af2d1ac (#594)
@@ -539,7 +533,26 @@
 - **What happened**: AAP-91965, part of the org-wide API change approval process (ANSTRAT-2346). A new `.github/workflows/approval-label-authorization.yml` runs on `pull_request_target` (`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`). It calls the reusable `ansible/actions/.github/workflows/approval-label-authorization.yml`, pinned to a commit SHA, which checks that whoever applied the `breaking-change-approved` label is authorized. The workflow passes the org GitHub App's `ANSIBLE_ORG_MEMBERS_READ_ONLY_APP_CLIENT_ID` var and `..._PRIVATE_KEY` secret, with permissions `contents: read`, `issues: read`, `pull-requests: write`. It is modelled on AWX #16762. The label/unlabel triggers make the check re-run when the label changes, not only on pushes. `pull_request_target` is what gives fork PRs access to the app secret, so the caller must never check out PR code. m-s #545 (an open test PR) exercises it. This is intentionally service-only: metrics-utility has no REST API and does not use the `breaking-change-approved` label, so it needs no matching caller. metrics-utility #652 is unrelated (splitting privileged PR workflows from PR events) and will not proceed now that the `pull_request_target` exception is enabled.
 - **Insight**: Keep the approval-label authorization check in repos that use the label; a missing counterpart in a repo without a REST API is intentional, not cross-repo drift. For repos that do need a check using an org secret on fork PRs, a thin `pull_request_target` caller of a SHA-pinned central workflow keeps privileged logic out of the repo. Label events must be triggers too, or removing the label never re-evaluates.
 
+### CI SQL dump import made fatal with `ON_ERROR_STOP=1`
+- **Repo**: ansible/metrics-utility
+- **Commits**: 68bed34 (#671)
+- **What happened**: Both "Import SQL dump" steps in `pytest.yml` now run `sudo su - postgres -c 'psql -v ON_ERROR_STOP=1'`. The `::error` annotation filter from #577 stays. The trigger was the dump refresh that added the 0215 counter indexes: the seed's `DO $$` block failed on the new unique index and was rolled back, and with a non-fatal import that showed up only as later test failures that pointed elsewhere.
+- **Insight**: #577 annotated errors first and left the build green. Once the known errors were fixed, making the import fatal was the next step, and it turns a silent seed rollback into a failure at the step that caused it.
+
+### Live SQL Server CI job runs the generated T-SQL against a real SQL Server 2025 container
+- **Repo**: ansible/metrics-utility
+- **Commits**: 4aff004 (#675)
+- **What happened**: The new `pytest-mssql.yml` runs on push to devel and on PRs. A `setup` job generates a throwaway SA password (`Aa1!` plus `openssl rand -hex 16`) and passes it as a job output. The test job starts `mcr.microsoft.com/mssql/server:2025-latest` as a service, installs `msodbcsql18`/`mssql-tools18` from Microsoft's apt repo, polls `sqlcmd ... 'SELECT 1'` for up to 5 minutes, then runs `uv run --group dev --group mssql pytest test_mssql_live.py`, configured through `MU_MSSQL_LIVE_*` env vars (trusting the self-signed certificate, and creating the database). The test database is created at compatibility level 130, so the SQL Server 2019 technical floor is tested on a 2025 engine (2025 is the supported tech-preview floor). `pyodbc~=5.4` lives in a new `mssql` dependency group. It is test-only, because library consumers pin their own backend (metrics-service pins `mssql-django`). Most of the other new SQL Server tests check query text and CSV output without a database.
+- **Insight**: Running at a lower compatibility level covers the older SQL Server floor without a second container, and a per-run generated password means the workflow needs no stored secret.
+
 ## Superseded / Semi-Obsolete
+
+### CI surfaces psql import errors as GitHub annotations without failing the job  [SUPERSEDED by #671: import is now fatal with ON_ERROR_STOP=1]
+- **Repo**: ansible/metrics-utility
+- **Commits**: 1ae5840 (#577)
+- **What happened**: Both "Import SQL dump" steps in `pytest.yml` pipe `cat tools/docker/{roles,latest,...}.sql | sudo su - postgres -c psql`, which never set `ON_ERROR_STOP`, so errors (like the duplicate `CREATE FUNCTION ... already exists` from `functions.sql` after the AWX-dumped helpers landed in `latest.sql`) scrolled past invisibly. psql's stderr is now routed through a process substitution, `2> >(while IFS= read -r line; do if [[ "$line" == ERROR:* ]]; then echo "::error title=PostgreSQL import::$line"; else echo "$line" >&2; fi; done)`, turning each `ERROR:` line into a workflow annotation while everything else passes through. Explicitly "without making them fatal". The first CI run of the PR showed the duplicate-function errors; the second commit deleted `functions.sql` to fix them (see database_and_migrations.md).
+- **Insight**: For a fixture import that has historically tolerated errors, annotate rather than fail first -- `::error` workflow commands make the errors visible on the PR summary without turning a long-silent problem into a red build before you have fixed it.
+- **Superseded**: 68bed34 (#671) added `-v ON_ERROR_STOP=1` to both import steps, so import errors now fail the job. The annotation filter is kept.
 
 ### Automated dependency sync system with GitHub Actions + pre-commit
 - **Repo**: ansible/metrics-service

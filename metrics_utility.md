@@ -254,6 +254,12 @@ Patterns, conventions, and gotchas specific to `ansible/metrics-utility`.
 - **What happened**: AAP-75315. Docs only. `docs/data-lineage.md` adds Mermaid dependency trees and source-field mappings from collectors to anonymized metrics, dashboard sync and CLI reports, and separates raw analytics, dashboard data and anonymized output. `docs/report-lineage.md` lists the required and default inputs for CCSP, CCSPv2 and renewal guidance, each optional sheet's dependencies, deduplication, the ephemeral-host calculation and the current CSV loading gates. Both are linked from README and `docs/architecture.md`, and `anonymized_rollups.md` was updated. Tracing the sheet gates this way exposed the standalone-sheet input bug fixed in #622.
 - **Insight**: Writing out output-to-input lineage by hand doubles as an audit of the gating tables, and it found a real bug here.
 
+### Generated Segment payload schema committed and checked for freshness on every PR
+- **Repo**: ansible/metrics-utility
+- **Commits**: cdd1997 (#588)
+- **What happened**: AAP-94026, follow-up to #511. The OpenAPI schema generated from the `AnonymizedPayload` TypedDict is now committed as `tools/segment-schema/metrics-utility.yaml` (about 1280 lines). A `pr-checks.yml` step regenerates it with `tools/generate_segment_schema.py` and `diff --unified=3`s it against the committed copy, so a TypedDict change without a regenerated schema fails the PR. The README documents the generate command and `tools/validate_segment_contract.py <rollup.json>`. The metrics-service companion (draft #436) extends this base contract with service metadata and dashboard telemetry, and promotion needs Analytics HCC sign-off.
+- **Insight**: A committed generated artifact plus a regenerate-and-diff check turns every payload contract change into a reviewable diff, which the generator alone did not.
+
 ## Superseded / Semi-Obsolete
 ### Filter option collectors: plain SQL snapshots for dashboard cache tables
 - **Repo**: ansible/metrics-utility

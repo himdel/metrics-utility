@@ -290,6 +290,7 @@
 - **Fixture caveat (inconsistency, not yet adapted)**: metrics-utility's `tools/docker/latest.sql` was last refreshed at AWX f323b9a (#653). f323b9a is an ancestor of 6a862c2bcc, so the dump has neither 0214 nor 0215, and the next weekly refresh will pull in the `ON ONLY public.main_jobevent` unique index. The seed `tools/docker/main_jobhostsummary.sql` would then break. It creates partitions with `CREATE TABLE ... (LIKE public.main_jobevent ...)` followed by `ATTACH PARTITION` (lines ~646-648 and ~1739-1740), and attaching builds the unique index on the new, empty partition. The event loops then `FOREACH host_id IN ARRAY host_ids` (`host_count := 2`, line 47) and insert hard-coded counters 1 and 2 (lines 668-760) and 3 and 4 (lines 773-808) for every host of the same job. The second host's row violates `(job_id, job_created, counter)`. The file is one `DO $$` block and the loader does not use `ON_ERROR_STOP`, so all seed rows are silently rolled back, the same failure mode as the `galaxy_update_on_launch` caveat above. The fix, in the same PR as the dump refresh, is to make counters unique per job, for example by numbering events per job across hosts. The `diversify_counter` block (300+, one host) and the perf generator `tools/anonymized_db_perf_data/helpers.py:1079-1153` (one `counter += 1` per event per job) are already unique.
 - **Insight**: A new unique index on the parent of a partitioned table can break seeds that create partitions afterwards, even when it is created `ON ONLY` with no column change. Hand-written fixtures that reuse `counter` across hosts were never valid AWX data, and now Postgres rejects them.
 - **Update**: The index is not created on SQL Server either, so replayed events are not deduplicated there (9ebaf14fc1, #16839). See "AWX on SQL Server as merged" below.
+- **Update (resolved)**: 68bed34 (#671) refreshed the dump to include the index and fixed the seed counters in the same PR, using per-host counter offsets. See "AWX schema dump refresh 0717600" below.
 
 ### AWX #16799: job adoption changes what readers see in main_unifiedjob, main_jobevent and main_jobhostsummary (no further DDL)
 - **Repo**: ansible/awx
@@ -319,6 +320,7 @@
 - **Affected dependent tables**: `main_instance` (index predicate text only). `main_host`, `main_job`, `main_unifiedjob` and `main_jobhostsummary` are touched by edited migrations but end up the same on PostgreSQL.
 - **Downstream reads**: No collector reads `ip_address`, `insights_system_id`, the `*_old` columns, `singleton_name` or `main_rbac_role_ancestors`. `controller/org_counts.py:16-19` joins `main_rbac_roles`, but only on `id`. metrics-utility's `tools/docker/latest.sql:9374` has the old predicate, so the next dump refresh from a freshly migrated AWX will show a one-line diff there.
 - **Insight**: "No new migration" does not mean "no schema diff": after an in-place edit, fresh and upgraded databases can differ in text while behaving the same, so do not treat a dump diff on `unique_ip_address_not_empty` as a schema change.
+- **Update**: The predicted one-line diff arrived with the dump refresh to AWX 9ebaf14 in fa5da92 (#676). No other schema objects changed.
 
 ### AWX on SQL Server as merged: migrations run, but event tables and the metrics helpers differ from PostgreSQL
 - **Repo**: ansible/awx
@@ -334,6 +336,7 @@
 - **Downstream reads**: `job_created` exists, so the join in `controller/main_jobevent.py` and the range filter in `main_jobevent_service.py:116` have a column to use, but with no partition pruning. Both queries fail earlier, on `::jsonb` and `CROSS JOIN LATERAL`. The collectors that call the helpers are `job_host_summary.py:94`, `main_host.py:122` and `:150` (`main_host`, `main_host_daily`) and `main_hostmetric.py:95`. `ensure_functions()` (`util.py:325`) cannot fill the gap, because it uses `to_regprocedure` and PL/pgSQL. metrics-service schedules `main_host_daily` and `main_hostmetric` (`apps/tasks/collectors/collect_daily_metrics.py:60-68`).
 - **Not adapted on our devel**: The collectors are PostgreSQL-only. metrics-utility#675 (open) extracts the host variables client-side instead of calling the helpers, and metrics-service#569 (open) depends on it.
 - **Insight**: A migration chain that completes on a second database only proves that the SQL parses there. Operations that fall back to a no-op leave a different physical schema, and Django's drift check does not report it.
+- **Update**: metrics-utility#675 merged as 4aff004. The collectors now branch on `db.vendor == 'microsoft'`, and host variables are extracted in Python where the helpers are missing. See metrics_collection.md. metrics-service#569 still has to pick up a release that includes it.
 
 ### AWX runtime changes for SQL Server leave PostgreSQL writes, cleanup and analytics unchanged (no schema change)
 - **Repo**: ansible/awx
@@ -355,6 +358,12 @@
 - **Affected dependent tables**: `main_credentialtype` (one more managed row once AWX syncs its credential types).
 - **Downstream reads**: Nothing needs to change. No collector filters on credential type `kind` or `namespace`, and there is no list of known types. `cred_type_counts.py` and `cred_type_counts_org.py` report types by id and name. `credentials_service.py:28` and `credentials_service_org.py:28` filter on `managed = true` and return the name, and `credentials_anonymized_rollup.py:48-50` passes names through without an allowlist. Galaxy credentials are attached to organizations, so the new type should show up in the count collectors rather than in the per-job ones (inferred, not tested).
 - **Insight**: `main_credentialtype.kind` is a category, not a key. Look up a managed type by `namespace`.
+
+### AWX schema dump refresh 0717600: event counter unique indexes broke the seed as predicted, fixed in the same PR
+- **Repo**: ansible/metrics-utility
+- **Commits**: 68bed34 (#671), fa5da92 (#676)
+- **What happened**: #671 refreshed `tools/docker/latest.sql` to AWX `0717600` (awx#16815). It adds the nullable `main_instance.departed_at` and the five `<event table>_counter_uniq` unique indexes from migration 0215. The first CI run failed exactly as the 0215 fixture caveat above predicted: `tools/docker/main_jobhostsummary.sql` reused counters 1 and 2 for every host of the same job, and attaching a partition builds the new `(job_id, job_created, counter)` index on it. The follow-up commit adds `host_counter_offset := (array_position(host_ids, host_id) - 1) * 2` and inserts `host_counter_offset + 1/2`, so every host gets its own counters in both hourly fixture partitions. The same PR made both CI import steps fatal (`psql -v ON_ERROR_STOP=1`, see ci_cd.md). #676 then refreshed to AWX `9ebaf14` (awx#16821). Its only schema change is the `unique_ip_address_not_empty` predicate going from `NOT ((ip_address)::text = ''::text)` to `((ip_address)::text > ''::text)`, the text-only diff predicted by the in-place migration edit entry above.
+- **Insight**: The dump refresh is where upstream constraints meet our hand-written seeds. Updating the dump and fixing the seed in one PR keeps devel green, and a fatal import makes the conflict show up at the import step, not as empty-table test failures.
 
 ## Superseded / Semi-Obsolete
 

@@ -446,6 +446,23 @@
 - **Insight**: To check a copy against its source cheaply, compare a count and a set digest per small bucket, then drill down only into the buckets that differ. Repair through the normal collector so repaired rows have the same shape as synced ones.
 - **NOTE**: As of m-s 556fbe6 (2026-12-02) nothing in metrics-service calls the new functions, and it requires and locks `metrics-utility` 0.8.20261118, which predates them. The first PyPI release with them is 0.8.20261206. The consumer is ansible/metrics-service#567, still open on 2026-12-07.
 
+### `unified_jobs_dashboard` emits `organization_ansible_id` from the DAB resource registry
+- **Repo**: ansible/metrics-utility
+- **Commits**: 2649867 (#679), 4aff004 (#675)
+- **What happened**: AAP-103633, companion to metrics-service #576. The shared dashboard collector (used by both the initial and the hourly collection) adds `organization_ansible_id` as the last column, so existing CSV column positions do not change. It comes from `LEFT JOIN django_content_type` (`main.organization`) and `LEFT JOIN dab_resource_registry_resource ON content_type_id = org_ct.id AND object_id = main_organization.id::text`. `_dab_registry_available(db)` probes `to_regclass('dab_resource_registry_resource')` and emits `NULL::text` on pre-DAB AWX. With `db=None` it assumes the table exists, so tests can inspect the full SQL. Jobs are still collected when the registry or the organization mapping is missing. They just get a NULL UUID. #675 ported this to SQL Server: `OBJECT_ID(...)` replaces `to_regclass`, and the join casts with `CAST(main_organization.id AS NVARCHAR(32))`. The PR says the metrics-service dependency bump is deferred.
+- **Insight**: A probe plus a LEFT JOIN, with the new column appended at the end, adds the field without breaking older Controllers or positional CSV consumers.
+
+### Controller collectors gain SQL Server branches (AAP-98737, tech preview)
+- **Repo**: ansible/metrics-utility
+- **Commits**: 4aff004 (#675)
+- **What happened**: metrics-service reads the Controller database through a second, read-only connection, so every collector query has to run when Controller is on SQL Server. Each collector branches on `getattr(db, 'vendor', None) == 'microsoft'`, and the PostgreSQL queries and output are unchanged:
+  - **Syntax**: `TOP (n)` instead of `LIMIT`, `OPENJSON` instead of `= ANY(%s::bigint[])` (one JSON parameter avoids SQL Server's 2100-parameter limit), `CAST(... AS NVARCHAR(MAX))` instead of `::text`, `STRING_AGG` instead of `ARRAY_AGG`, bit predicates, and a vendor-aware `date_where(..., vendor=)`.
+  - **CSV**: COPY does not exist, so `CollectionOutput.sql()` streams rows through `_stream_table_files()` and writes PostgreSQL COPY-compatible NULLs, booleans, ISO/UTC timestamps (naive Django timestamps are treated as UTC) and array text. The workflow-node collectors produce `{2,3}` in SQL, not SQL Server's `[2,3]`, because the CSV path streams rows and cannot decode them afterwards. DataFrame output is decoded back to lists by `decode_sql_server_array_columns()`.
+  - **Host variables**: `host_variables.py` extracts them in Python, matching `metrics_utility_parse_yaml_field` / `metrics_utility_is_valid_json` and including JSONB number and string validity rules. It is used on SQL Server and also on PostgreSQL when `host_functions_available(db)` (a `to_regprocedure` probe) finds the helpers missing. `main_host`, `main_hostmetric` and `job_host_summary` therefore now work on a read-only PostgreSQL connection to a Controller that predates the helpers.
+  - **`counts`** fails closed: it checks `SERVERPROPERTY('EngineEdition')`, rejects Azure SQL Database (5) and Managed Instance (8), and requires `VIEW SERVER PERFORMANCE STATE` (version >= 16) or `VIEW SERVER STATE`, because without it the session count would be silently low.
+- **Unverified**: Per the PR, no live end-to-end SQL Server collection was run. Validation was query construction, CSV parity against COPY output, and the live container tests (ci_cd.md). Analytics was told that the SQL Server CSV uses PostgreSQL array text and no new format.
+- **Insight**: Downstream consumers read CSV, not the database, so each vendor branch has to reproduce PostgreSQL COPY's text format exactly. Translating the SQL is not enough.
+
 ## Superseded / Semi-Obsolete
 
 ### Hourly dashboard sync hook also excludes workflow child jobs (companion to m-u #525)  [SUPERSEDED by #543: sync/workflow jobs are stored and hidden at read time]
